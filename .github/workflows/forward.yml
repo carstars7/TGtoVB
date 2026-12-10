@@ -2,7 +2,7 @@ name: TGtoVB forward
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # هر ۱۰ دقیقه
+    - cron: "*/5 * * * *"    # هر ۵ دقیقه
   workflow_dispatch:          # دکمه اجرای دستی از تب Actions
 
 jobs:
