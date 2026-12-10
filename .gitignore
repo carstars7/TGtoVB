@@ -1,0 +1,12 @@
+# اسراری — هرگز کامیت نشوند
+.env
+state.json
+state.json.tmp
+
+# پایتون
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.session
+*.session-journal
