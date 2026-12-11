@@ -865,6 +865,18 @@ def run_diag():
         except ApiError as e:
             gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
 
+    # آیا وب‌هوکی تنظیم شده که getUpdates را خالی نگه دارد؟
+    try:
+        wh = vibe("getWebhookInfo", {}, max_attempts=1)
+        wh_url = wh.get("url") or ""
+        gh_notice(f"DIAG وایب webhook: url={wh_url or '(خالی)'} "
+                  f"pending={wh.get('pending_update_count')}")
+        if wh_url:
+            vibe("deleteWebhook", {}, max_attempts=1)
+            gh_notice("DIAG وایب: وب‌هوک قبلی پاک شد تا getUpdates کار کند")
+    except ApiError as e:
+        gh_error(f"DIAG وایب getWebhookInfo FAIL: {e.description}")
+
     # کاوش: همه نوع آپدیت (بدون allowed_updates) تا ببینیم ربات وایب چه می‌بیند
     try:
         ups = vibe("getUpdates", {"timeout": 0}, max_attempts=2)
@@ -873,17 +885,28 @@ def run_diag():
         for i, u in enumerate(ups[:30]):
             kinds = ",".join(u.keys())
             chat = None
+            fwd = None
+            txt = ""
             for v in u.values():
-                if isinstance(v, dict) and isinstance(v.get("chat"), dict):
+                if not isinstance(v, dict):
+                    continue
+                if chat is None and isinstance(v.get("chat"), dict):
                     chat = v["chat"]
-                    break
+                if fwd is None and isinstance(v.get("forward_from_chat"), dict):
+                    fwd = v["forward_from_chat"]
+                if not txt and isinstance(v.get("text"), str):
+                    txt = v["text"][:60]
+            if fwd:
+                gh_notice(f"DIAG وایب forward_from_chat: id={fwd.get('id')} "
+                          f"type={fwd.get('type')} title={fwd.get('title')} "
+                          f"username={fwd.get('username')}")
             if chat and chat.get("id") is not None:
                 seen[chat["id"]] = chat
                 gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] chat_id={chat.get('id')} "
                           f"type={chat.get('type')} title={chat.get('title')} "
-                          f"username={chat.get('username')}")
+                          f"username={chat.get('username')} text={txt}")
             else:
-                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] بدون chat")
+                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] بدون chat text={txt}")
         for cid, chat in list(seen.items())[:20]:
             gh_notice(f"DIAG وایب چت: id={cid} type={chat.get('type')} "
                       f"title={chat.get('title')} username={chat.get('username')}")
