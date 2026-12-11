@@ -821,8 +821,75 @@ def run(once=False):
 
 
 def run_diag():
-    'تشخیص: وضعیت دو سمت + کاوش شناسه عددی کانال وایب.'
-    # تلگرام: همه آپدیت‌ها بدون فیلتر (آیا پیام خصوصی به ربات رسیده؟)
+    'تشخیص: کاوش MTProto برای شناسه کانال وایب + وضعیت دو سمت.'
+    found: dict = {}
+    mt_forms: list = []
+
+    # 1) کاوش MTProto با کتابخانه vibegram — اول از همه؛ نتیجه در یک annotation
+    #    واحد (سقف annotation های notice باعث حذف پیام‌های زیاد می‌شود)
+    probe_out: list = []
+    try:
+        import asyncio as _aio
+        try:
+            from botapi import VibeBot as _VibeBot
+        except ImportError:  # ساختار بسته‌بندی پای‌پی
+            from vibegram.botapi import VibeBot as _VibeBot
+
+        async def _mtprobe():
+            out, forms = [], []
+            bot = _VibeBot(token=CFG["vibe_token"])
+            async with bot:  # connect + ورود با توکن ربات
+                me = await bot.get_me()
+                out.append(f"login id={me.id} @{getattr(me, 'username', None)}")
+                ent = None
+                try:
+                    ent = await bot.resolve_username("car_stars_7")
+                    out.append(f"resolve {type(ent).__name__} id={ent.id} "
+                               f"title={getattr(ent, 'title', None)}")
+                    forms.append(str(ent.id))
+                    try:
+                        marked = await bot.get_peer_id(ent)
+                        if str(marked) not in forms:
+                            forms.append(str(marked))
+                        out.append(f"marked={marked}")
+                    except Exception as e:
+                        out.append(f"marked FAIL {type(e).__name__}: {e}")
+                    if ent.id > 0:
+                        alt = f"-100{ent.id}"
+                        if alt not in forms:
+                            forms.append(alt)
+                        out.append(f"alt={alt}")
+                    try:
+                        m = await bot.send_message(
+                            ent,
+                            "🧪 پیام تست TGtoVB — مسیر MTProto وایب سالم است.")
+                        out.append(f"mt_send OK msg={getattr(m, 'id', '?')}")
+                    except Exception as e:
+                        out.append(f"mt_send FAIL {type(e).__name__}: {e}")
+                except Exception as e:
+                    out.append(f"resolve FAIL {type(e).__name__}: {e}")
+                try:
+                    dl = []
+                    async for d in bot.iter_dialogs(limit=20):
+                        nm = (getattr(d, "title", None)
+                              or getattr(d, "name", None) or "?")
+                        dl.append(f"{d.id}:{nm}")
+                    out.append("dialogs=" + (" | ".join(dl) if dl else "none"))
+                except Exception as e:
+                    out.append(f"dialogs FAIL {type(e).__name__}: {e}")
+            return out, forms
+
+        probe_out, mt_forms = _aio.run(_aio.wait_for(_mtprobe(), 100))
+    except Exception as e:
+        probe_out = [f"PROBE FAIL {type(e).__name__}: {e}"]
+        mt_forms = []
+    gh_error("DIAG MTProto: " + " ‖ ".join(probe_out) + f" ‖ forms={mt_forms}")
+    for _cid in mt_forms:
+        _key = int(_cid) if _cid.lstrip("-").isdigit() else _cid
+        found[_key] = {"id": _key, "type": "channel",
+                       "title": "car_stars_7 (MTProto)"}
+
+    # 2) تلگرام: همه آپدیت‌ها بدون فیلتر
     try:
         raw = tg("getUpdates", {"timeout": 0}, max_attempts=1) or []
         gh_notice(f"DIAG تلگرام getUpdates بدون فیلتر: {len(raw)} آپدیت")
@@ -839,7 +906,7 @@ def run_diag():
     except ApiError as e:
         gh_error(f"DIAG تلگرام getUpdates FAIL: {e.description}")
 
-    # وایب: وضعیت وب‌هوک
+    # 3) وایب: وضعیت وب‌هوک
     try:
         wh = vibe("getWebhookInfo", {}, max_attempts=1)
         gh_notice(f"DIAG وایب webhook: url={wh.get('url') or '(خالی)'} "
@@ -850,51 +917,33 @@ def run_diag():
     except ApiError as e:
         gh_error(f"DIAG وایب getWebhookInfo FAIL: {e.description}")
 
-    # وایب: آیا روش resolve کردن یوزرنیم وجود دارد؟
+    # 4) وایب: آیا روش resolve کردن یوزرنیم وجود دارد؟
     try:
         r = vibe("resolveUsername", {"username": "car_stars_7"}, max_attempts=1)
         gh_notice(f"DIAG وایب resolveUsername: {repr(r)[:300]}")
     except ApiError as e:
         gh_notice(f"DIAG وایب resolveUsername: {e.description}")
 
-    # وایب: چند نوبت getUpdates تا آپدیت‌های تازه پیدا شوند
+    # 5) وایب getUpdates: یک تلاش (همه تلاش‌های قبلی 0 بودند)
     ups = []
-    attempts = (
-        ("limit=100 offset=0", {"limit": 100, "offset": 0}),
-        ("limit=100 timeout=0", {"limit": 100, "timeout": 0}),
-        ("limit=100 longpoll30", {"limit": 100, "timeout": 30, "offset": 0}),
-        ("limit+allowed25", {"limit": 100, "timeout": 25, "offset": 0,
-                             "allowed_updates": ["message", "channel_post",
-                                                 "edited_channel_post",
-                                                 "edited_message"]}),
-    )
-    for label, params in attempts:
-        if ups:
-            break
-        try:
-            res = vibe("getUpdates", params, max_attempts=1) or []
-            gh_notice(f"DIAG وایب getUpdates [{label}]: {len(res)} آپدیت")
-            if res:
-                ups = res
-        except ApiError as e:
-            gh_error(f"DIAG وایب getUpdates [{label}] FAIL: {e.description}")
+    try:
+        res = vibe("getUpdates", {"limit": 100, "timeout": 0, "offset": 0},
+                   max_attempts=1) or []
+        ups = res
+        gh_notice(f"DIAG وایب getUpdates[limit=100]: {len(res)} آپدیت")
+    except ApiError as e:
+        gh_error(f"DIAG وایب getUpdates FAIL: {e.description}")
 
-    if not ups:
-        try:
-            r = requests.get(f"{CFG['vibe_base']}/bot{CFG['vibe_token']}/getUpdates",
-                             params={"limit": 100, "offset": 0, "timeout": 0},
-                             timeout=(15, 30))
-            gh_notice(f"DIAG وایب GET limit=100: http={r.status_code} "
-                      f"body={r.text[:400]}")
-            body = r.json()
-            if isinstance(body, dict) and body.get("ok") and body.get("result"):
-                ups = body["result"]
-                gh_notice(f"DIAG وایب GET: {len(ups)} آپدیت پیدا شد")
-        except (requests.RequestException, ValueError) as e:
-            gh_error(f"DIAG وایب GET FAIL: {e}")
+    # 6) وایب getMe
+    me_id = None
+    try:
+        me = vibe("getMe", {}, max_attempts=1)
+        me_id = me.get("id")
+        gh_notice(f"DIAG وایب getMe: id={me_id} username={me.get('username')}")
+    except ApiError as e:
+        gh_error(f"DIAG وایب getMe FAIL: {e.description}")
 
-    # گزارش هر آپدیت و جمع‌آوری چت‌های کشف‌شده
-    found: dict = {}
+    # 7) گزارش آپدیت‌های دریافتی و جمع‌آوری چت‌های کشف‌شده
     for i, u in enumerate(ups[:15]):
         kinds = ",".join(u.keys())
         chat = None
@@ -918,90 +967,15 @@ def run_diag():
             gh_notice(f"DIAG آپدیت#{i} kind=[{kinds}] chat_id={chat.get('id')} "
                       f"type={chat.get('type')} title={chat.get('title')} "
                       f"username={chat.get('username')} text={txt}")
-        else:
-            gh_notice(f"DIAG آپدیت#{i} kind=[{kinds}] بدون chat text={txt}")
-    if not ups:
-        gh_error("DIAG وایب: هیچ آپدیتی دریافت نشد — ربات پیامی ندیده")
-
-    me_id = None
-    try:
-        me = vibe("getMe", {}, max_attempts=1)
-        me_id = me.get("id")
-        gh_notice(f"DIAG وایب getMe: id={me_id} username={me.get('username')}")
-    except ApiError as e:
-        gh_error(f"DIAG وایب getMe FAIL: {e.description}")
-
-    # کاوش MTProto با کتابخانه vibegram: شناسه عددی کانال وایب را پیدا می‌کند
-    # (getUpdates وایب همیشه خالی است؛ راه دریافت از سمت MTProto/WebSocket)
-    try:
-        import asyncio as _aio
-        try:
-            from botapi import VibeBot as _VibeBot
-        except ImportError:  # ساختار بسته‌بندی پای‌پی
-            from vibegram.botapi import VibeBot as _VibeBot
-
-        async def _mtprobe():
-            lines, forms = [], []
-            bot = _VibeBot(token=CFG["vibe_token"])
-            async with bot:  # connect + ورود با توکن ربات
-                me = await bot.get_me()
-                lines.append(f"login OK id={me.id} "
-                             f"username={getattr(me, 'username', None)}")
-                try:
-                    ent = await bot.resolve_username("car_stars_7")
-                    lines.append(f"resolve @car_stars_7 → {type(ent).__name__} "
-                                 f"id={ent.id} title={getattr(ent, 'title', None)}")
-                    forms.append(str(ent.id))
-                    try:
-                        marked = await bot.get_peer_id(ent)
-                        if str(marked) not in forms:
-                            forms.append(str(marked))
-                        lines.append(f"marked id={marked}")
-                    except Exception as e:
-                        lines.append(f"marked FAIL {type(e).__name__}: {e}")
-                except Exception as e:
-                    lines.append(f"resolve FAIL {type(e).__name__}: {e}")
-                try:
-                    dl = []
-                    async for d in bot.iter_dialogs(limit=20):
-                        nm = (getattr(d, "title", None)
-                              or getattr(d, "name", None) or "?")
-                        dl.append(f"{d.id}:{nm}")
-                        ent2 = getattr(d, "entity", None)
-                        un = (getattr(ent2, "username", None) or "").lower()
-                        if un == "car_stars_7" or str(nm).lower() == "car_stars_7":
-                            if str(d.id) not in forms:
-                                forms.append(str(d.id))
-                    lines.append("dialogs: " + (" | ".join(dl) if dl else "none"))
-                except Exception as e:
-                    lines.append(f"dialogs FAIL {type(e).__name__}: {e}")
-            return lines, forms
-
-        mt_lines, mt_forms = _aio.run(_aio.wait_for(_mtprobe(), 100))
-        for _l in mt_lines:
-            gh_notice(f"DIAG MTProto {_l}")
-        for _cid in mt_forms:
-            _key = int(_cid) if _cid.lstrip("-").isdigit() else _cid
-            found[_key] = {"id": _key, "type": "channel",
-                           "title": "car_stars_7 (MTProto)"}
-            gh_notice(f"DIAG MTProto نامزد کانال وایب: {_cid}")
-    except Exception as e:
-        gh_error(f"DIAG MTProto probe FAIL: {type(e).__name__}: {e}")
 
     if not found:
         gh_error("DIAG هیچ چتی کشف نشد")
         sys.exit(1)
 
-    # ارسال پیام تستی به هر چت کشف‌شده (به‌جز خود ربات)
+    # 8) ارسال پیام تستی به هر نامزد (به‌جز خود ربات) با bot API
     for cid, chat in list(found.items())[:6]:
         if cid == me_id:
             continue
-        try:
-            info = vibe("getChat", {"chat_id": cid}, max_attempts=1)
-            gh_notice(f"DIAG getChat [{cid}]: type={info.get('type')} "
-                      f"title={info.get('title')} username={info.get('username')}")
-        except ApiError as e:
-            gh_notice(f"DIAG getChat [{cid}] FAIL: {e.description}")
         try:
             res = vibe("sendMessage", {
                 "chat_id": cid,
