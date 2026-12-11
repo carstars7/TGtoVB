@@ -40,7 +40,9 @@ jobs:
 
       - name: Diagnose
         if: github.event.inputs.mode == 'diag'
-        run: python forwarder.py --diag
+        run: |
+          pip install vibegram -q
+          python forwarder.py --diag
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           VIBE_BOT_TOKEN: ${{ secrets.VIBE_BOT_TOKEN }}

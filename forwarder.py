@@ -931,6 +931,63 @@ def run_diag():
     except ApiError as e:
         gh_error(f"DIAG وایب getMe FAIL: {e.description}")
 
+    # کاوش MTProto با کتابخانه vibegram: شناسه عددی کانال وایب را پیدا می‌کند
+    # (getUpdates وایب همیشه خالی است؛ راه دریافت از سمت MTProto/WebSocket)
+    try:
+        import asyncio as _aio
+        try:
+            from botapi import VibeBot as _VibeBot
+        except ImportError:  # ساختار بسته‌بندی پای‌پی
+            from vibegram.botapi import VibeBot as _VibeBot
+
+        async def _mtprobe():
+            lines, forms = [], []
+            bot = _VibeBot(token=CFG["vibe_token"])
+            async with bot:  # connect + ورود با توکن ربات
+                me = await bot.get_me()
+                lines.append(f"login OK id={me.id} "
+                             f"username={getattr(me, 'username', None)}")
+                try:
+                    ent = await bot.resolve_username("car_stars_7")
+                    lines.append(f"resolve @car_stars_7 → {type(ent).__name__} "
+                                 f"id={ent.id} title={getattr(ent, 'title', None)}")
+                    forms.append(str(ent.id))
+                    try:
+                        marked = await bot.get_peer_id(ent)
+                        if str(marked) not in forms:
+                            forms.append(str(marked))
+                        lines.append(f"marked id={marked}")
+                    except Exception as e:
+                        lines.append(f"marked FAIL {type(e).__name__}: {e}")
+                except Exception as e:
+                    lines.append(f"resolve FAIL {type(e).__name__}: {e}")
+                try:
+                    dl = []
+                    async for d in bot.iter_dialogs(limit=20):
+                        nm = (getattr(d, "title", None)
+                              or getattr(d, "name", None) or "?")
+                        dl.append(f"{d.id}:{nm}")
+                        ent2 = getattr(d, "entity", None)
+                        un = (getattr(ent2, "username", None) or "").lower()
+                        if un == "car_stars_7" or str(nm).lower() == "car_stars_7":
+                            if str(d.id) not in forms:
+                                forms.append(str(d.id))
+                    lines.append("dialogs: " + (" | ".join(dl) if dl else "none"))
+                except Exception as e:
+                    lines.append(f"dialogs FAIL {type(e).__name__}: {e}")
+            return lines, forms
+
+        mt_lines, mt_forms = _aio.run(_aio.wait_for(_mtprobe(), 100))
+        for _l in mt_lines:
+            gh_notice(f"DIAG MTProto {_l}")
+        for _cid in mt_forms:
+            _key = int(_cid) if _cid.lstrip("-").isdigit() else _cid
+            found[_key] = {"id": _key, "type": "channel",
+                           "title": "car_stars_7 (MTProto)"}
+            gh_notice(f"DIAG MTProto نامزد کانال وایب: {_cid}")
+    except Exception as e:
+        gh_error(f"DIAG MTProto probe FAIL: {type(e).__name__}: {e}")
+
     if not found:
         gh_error("DIAG هیچ چتی کشف نشد")
         sys.exit(1)
