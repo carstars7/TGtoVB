@@ -845,25 +845,31 @@ def run_diag():
         except ApiError as e:
             gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
 
-    # کاوش: چت‌هایی که ربات وایب می‌بیند (کانال مقصد اینجا ظاهر می‌شود)
+    # کاوش: همه نوع آپدیت (بدون allowed_updates) تا ببینیم ربات وایب چه می‌بیند
     try:
-        ups = vibe("getUpdates",
-                   {"timeout": 0,
-                    "allowed_updates": ["channel_post", "edited_channel_post"]},
-                   max_attempts=2)
-        gh_notice(f"DIAG وایب getUpdates: {len(ups)} آپدیت در انتظار")
+        ups = vibe("getUpdates", {"timeout": 0}, max_attempts=2)
+        gh_notice(f"DIAG وایب getUpdates (بدون فیلتر): {len(ups)} آپدیت")
         seen: dict = {}
-        for u in ups:
-            post = u.get("channel_post") or u.get("edited_channel_post") or {}
-            chat = post.get("chat") or {}
-            if chat.get("id") is not None:
+        for i, u in enumerate(ups[:30]):
+            kinds = ",".join(u.keys())
+            chat = None
+            for v in u.values():
+                if isinstance(v, dict) and isinstance(v.get("chat"), dict):
+                    chat = v["chat"]
+                    break
+            if chat and chat.get("id") is not None:
                 seen[chat["id"]] = chat
+                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] chat_id={chat.get('id')} "
+                          f"type={chat.get('type')} title={chat.get('title')} "
+                          f"username={chat.get('username')}")
+            else:
+                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] بدون chat")
         for cid, chat in list(seen.items())[:20]:
             gh_notice(f"DIAG وایب چت: id={cid} type={chat.get('type')} "
                       f"title={chat.get('title')} username={chat.get('username')}")
-        if not seen:
-            gh_notice("DIAG وایب: هیچ چتی در getUpdates دیده نشد — "
-                      "در کانال وایب یک پست بگذار و دوباره اجرا کن")
+        if not ups:
+            gh_notice("DIAG وایب: getUpdates هیچ آپدیتی ندارد — "
+                      "احتمالاً ربات پست کانال را دریافت نکرده (ادمین بودن را چک کن)")
     except ApiError as e:
         gh_error(f"DIAG وایب getUpdates FAIL: {e.description}")
 
