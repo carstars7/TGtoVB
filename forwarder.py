@@ -826,7 +826,7 @@ def run_diag():
     try:
         raw = tg("getUpdates", {"timeout": 0}, max_attempts=1) or []
         gh_notice(f"DIAG تلگرام getUpdates بدون فیلتر: {len(raw)} آپدیت")
-        for i, u in enumerate(raw[:10]):
+        for i, u in enumerate(raw[:6]):
             kinds = ",".join(u.keys())
             chat = None
             for v in u.values():
@@ -860,13 +860,13 @@ def run_diag():
     # وایب: چند نوبت getUpdates تا آپدیت‌های تازه پیدا شوند
     ups = []
     attempts = (
-        ("سریع offset=0", {"timeout": 0, "offset": 0}),
-        ("سریع بدون offset", {"timeout": 0}),
-        ("longpoll 30s offset=0", {"timeout": 30, "offset": 0}),
-        ("allowed_updates 25s", {"timeout": 25, "offset": 0,
-                                 "allowed_updates": ["message", "channel_post",
-                                                     "edited_channel_post",
-                                                     "edited_message"]}),
+        ("limit=100 offset=0", {"limit": 100, "offset": 0}),
+        ("limit=100 timeout=0", {"limit": 100, "timeout": 0}),
+        ("limit=100 longpoll30", {"limit": 100, "timeout": 30, "offset": 0}),
+        ("limit+allowed25", {"limit": 100, "timeout": 25, "offset": 0,
+                             "allowed_updates": ["message", "channel_post",
+                                                 "edited_channel_post",
+                                                 "edited_message"]}),
     )
     for label, params in attempts:
         if ups:
@@ -879,9 +879,23 @@ def run_diag():
         except ApiError as e:
             gh_error(f"DIAG وایب getUpdates [{label}] FAIL: {e.description}")
 
+    if not ups:
+        try:
+            r = requests.get(f"{CFG['vibe_base']}/bot{CFG['vibe_token']}/getUpdates",
+                             params={"limit": 100, "offset": 0, "timeout": 0},
+                             timeout=(15, 30))
+            gh_notice(f"DIAG وایب GET limit=100: http={r.status_code} "
+                      f"body={r.text[:400]}")
+            body = r.json()
+            if isinstance(body, dict) and body.get("ok") and body.get("result"):
+                ups = body["result"]
+                gh_notice(f"DIAG وایب GET: {len(ups)} آپدیت پیدا شد")
+        except (requests.RequestException, ValueError) as e:
+            gh_error(f"DIAG وایب GET FAIL: {e}")
+
     # گزارش هر آپدیت و جمع‌آوری چت‌های کشف‌شده
     found: dict = {}
-    for i, u in enumerate(ups[:30]):
+    for i, u in enumerate(ups[:15]):
         kinds = ",".join(u.keys())
         chat = None
         fwd = None
@@ -922,7 +936,7 @@ def run_diag():
         sys.exit(1)
 
     # ارسال پیام تستی به هر چت کشف‌شده (به‌جز خود ربات)
-    for cid, chat in found.items():
+    for cid, chat in list(found.items())[:6]:
         if cid == me_id:
             continue
         try:
