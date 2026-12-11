@@ -821,136 +821,129 @@ def run(once=False):
 
 
 def run_diag():
-    """تشخیص: گزارش پست‌های در انتظار + ارسال پیام تستی به وایب (بدون تأیید آپدیت‌ها)."""
-    batch = get_updates(None, timeout=0)
-    gh_notice(f"DIAG تلگرام: پست‌های در انتظار = {len(batch)}")
-    for upd in batch[:20]:
-        p = upd.get("channel_post") or upd.get("edited_channel_post") or {}
-        chat = p.get("chat") or {}
-        line = f"در انتظار: @{chat.get('username')} msg#{p.get('message_id')}"
-        log.info(line)
-        gh_notice(line)
-    # کاندیداهای مختلف chat_id برای کانال وایب
-    candidates = []
-    for c in (CFG["vibe_channel"],
-              CFG["vibe_channel"].lstrip("@"),
-              "@" + CFG["vibe_channel"].lstrip("@")):
-        if c and c not in candidates:
-            candidates.append(c)
-    for cand in candidates:
-        try:
-            ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
-            gh_notice(f"DIAG وایب getChat OK [{cand}]: id={ch.get('id')} "
-                      f"title={ch.get('title')} username={ch.get('username')}")
-        except ApiError as e:
-            gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
-
-    # آیا resolve کردن @username اصلاً در وایب کار می‌کند؟ (با آیدی‌های مطمئن)
+    'تشخیص: وضعیت دو سمت + کاوش شناسه عددی کانال وایب.'
+    # تلگرام: همه آپدیت‌ها بدون فیلتر (آیا پیام خصوصی به ربات رسیده؟)
     try:
-        me = vibe("getMe", {}, max_attempts=1)
-        gh_notice(f"DIAG وایب getMe: id={me.get('id')} username={me.get('username')}")
-        try:
-            selfchat = vibe("getChat", {"chat_id": me.get("id")}, max_attempts=1)
-            gh_notice(f"DIAG وایب getChat [numeric self]: OK "
-                      f"id={selfchat.get('id')} type={selfchat.get('type')}")
-        except ApiError as e:
-            gh_error(f"DIAG وایب getChat [numeric self] FAIL: {e.description}")
+        raw = tg("getUpdates", {"timeout": 0}, max_attempts=1) or []
+        gh_notice(f"DIAG تلگرام getUpdates بدون فیلتر: {len(raw)} آپدیت")
+        for i, u in enumerate(raw[:10]):
+            kinds = ",".join(u.keys())
+            chat = None
+            for v in u.values():
+                if isinstance(v, dict) and isinstance(v.get("chat"), dict):
+                    chat = v["chat"]
+                    break
+            gh_notice(f"DIAG تلگرام آپدیت#{i} kind=[{kinds}] chat_id="
+                      f"{chat.get('id') if chat else None} "
+                      f"username={chat.get('username') if chat else None}")
     except ApiError as e:
-        gh_error(f"DIAG وایب getMe FAIL: {e.description}")
-    for cand in ("@TGtoVB_bot", "@BotFather", "TGtoVB_bot", "BotFather"):
-        try:
-            ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
-            gh_notice(f"DIAG وایب getChat OK [{cand}]: id={ch.get('id')} "
-                      f"type={ch.get('type')} username={ch.get('username')}")
-        except ApiError as e:
-            gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
-    # عدد مسیر آواتار کانال در سایت وایب (شاید chat_id باشد)
-    for cand in (1219871737551391189, "1219871737551391189"):
-        try:
-            ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
-            gh_notice(f"DIAG وایب getChat OK [avatar-num {cand}]: id={ch.get('id')} "
-                      f"type={ch.get('type')} title={ch.get('title')} "
-                      f"username={ch.get('username')}")
-            break
-        except ApiError as e:
-            gh_error(f"DIAG وایب getChat FAIL [avatar-num {cand}]: {e.description}")
+        gh_error(f"DIAG تلگرام getUpdates FAIL: {e.description}")
 
-    # آیا وب‌هوکی تنظیم شده که getUpdates را خالی نگه دارد؟
+    # وایب: وضعیت وب‌هوک
     try:
         wh = vibe("getWebhookInfo", {}, max_attempts=1)
-        wh_url = wh.get("url") or ""
-        gh_notice(f"DIAG وایب webhook: url={wh_url or '(خالی)'} "
+        gh_notice(f"DIAG وایب webhook: url={wh.get('url') or '(خالی)'} "
                   f"pending={wh.get('pending_update_count')}")
-        if wh_url:
+        if wh.get("url"):
             vibe("deleteWebhook", {}, max_attempts=1)
-            gh_notice("DIAG وایب: وب‌هوک قبلی پاک شد تا getUpdates کار کند")
+            gh_notice("DIAG وایب: وب‌هوک قبلی پاک شد")
     except ApiError as e:
         gh_error(f"DIAG وایب getWebhookInfo FAIL: {e.description}")
 
-    # کاوش: همه نوع آپدیت (بدون allowed_updates) تا ببینیم ربات وایب چه می‌بیند
+    # وایب: آیا روش resolve کردن یوزرنیم وجود دارد؟
     try:
-        ups = vibe("getUpdates", {"timeout": 0}, max_attempts=2)
-        gh_notice(f"DIAG وایب getUpdates POST: type={type(ups).__name__} "
-                  f"repr={repr(ups)[:400]}")
-        if not ups:
-            ups = vibe("getUpdates", {"timeout": 0, "offset": 0}, max_attempts=1)
-            gh_notice(f"DIAG وایب getUpdates POST [offset=0]: "
-                      f"type={type(ups).__name__} repr={repr(ups)[:400]}")
-        try:
-            r = requests.get(f"{CFG['vibe_base']}/bot{CFG['vibe_token']}/getUpdates",
-                             params={"timeout": 0}, timeout=(15, 30))
-            gh_notice(f"DIAG وایب getUpdates GET: http={r.status_code} "
-                      f"body={r.text[:500]}")
-        except requests.RequestException as e:
-            gh_error(f"DIAG وایب getUpdates GET FAIL: {e}")
-        seen: dict = {}
-        for i, u in enumerate(ups[:30]):
-            kinds = ",".join(u.keys())
-            chat = None
-            fwd = None
-            txt = ""
-            for v in u.values():
-                if not isinstance(v, dict):
-                    continue
-                if chat is None and isinstance(v.get("chat"), dict):
-                    chat = v["chat"]
-                if fwd is None and isinstance(v.get("forward_from_chat"), dict):
-                    fwd = v["forward_from_chat"]
-                if not txt and isinstance(v.get("text"), str):
-                    txt = v["text"][:60]
-            if fwd:
-                gh_notice(f"DIAG وایب forward_from_chat: id={fwd.get('id')} "
-                          f"type={fwd.get('type')} title={fwd.get('title')} "
-                          f"username={fwd.get('username')}")
-            if chat and chat.get("id") is not None:
-                seen[chat["id"]] = chat
-                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] chat_id={chat.get('id')} "
-                          f"type={chat.get('type')} title={chat.get('title')} "
-                          f"username={chat.get('username')} text={txt}")
-            else:
-                gh_notice(f"DIAG وایب آپدیت#{i} kind=[{kinds}] بدون chat text={txt}")
-        for cid, chat in list(seen.items())[:20]:
-            gh_notice(f"DIAG وایب چت: id={cid} type={chat.get('type')} "
-                      f"title={chat.get('title')} username={chat.get('username')}")
-        if not ups:
-            gh_notice("DIAG وایب: getUpdates هیچ آپدیتی ندارد — "
-                      "احتمالاً ربات پست کانال را دریافت نکرده (ادمین بودن را چک کن)")
+        r = vibe("resolveUsername", {"username": "car_stars_7"}, max_attempts=1)
+        gh_notice(f"DIAG وایب resolveUsername: {repr(r)[:300]}")
     except ApiError as e:
-        gh_error(f"DIAG وایب getUpdates FAIL: {e.description}")
+        gh_notice(f"DIAG وایب resolveUsername: {e.description}")
 
+    # وایب: چند نوبت getUpdates تا آپدیت‌های تازه پیدا شوند
+    ups = []
+    attempts = (
+        ("سریع offset=0", {"timeout": 0, "offset": 0}),
+        ("سریع بدون offset", {"timeout": 0}),
+        ("longpoll 30s offset=0", {"timeout": 30, "offset": 0}),
+        ("allowed_updates 25s", {"timeout": 25, "offset": 0,
+                                 "allowed_updates": ["message", "channel_post",
+                                                     "edited_channel_post",
+                                                     "edited_message"]}),
+    )
+    for label, params in attempts:
+        if ups:
+            break
+        try:
+            res = vibe("getUpdates", params, max_attempts=1) or []
+            gh_notice(f"DIAG وایب getUpdates [{label}]: {len(res)} آپدیت")
+            if res:
+                ups = res
+        except ApiError as e:
+            gh_error(f"DIAG وایب getUpdates [{label}] FAIL: {e.description}")
+
+    # گزارش هر آپدیت و جمع‌آوری چت‌های کشف‌شده
+    found: dict = {}
+    for i, u in enumerate(ups[:30]):
+        kinds = ",".join(u.keys())
+        chat = None
+        fwd = None
+        txt = ""
+        for v in u.values():
+            if not isinstance(v, dict):
+                continue
+            if chat is None and isinstance(v.get("chat"), dict):
+                chat = v["chat"]
+            if fwd is None and isinstance(v.get("forward_from_chat"), dict):
+                fwd = v["forward_from_chat"]
+            if not txt and isinstance(v.get("text"), str):
+                txt = v["text"][:60]
+        if fwd and fwd.get("id") is not None:
+            found[fwd["id"]] = fwd
+            gh_notice(f"DIAG forward_from_chat: id={fwd.get('id')} "
+                      f"type={fwd.get('type')} title={fwd.get('title')}")
+        if chat and chat.get("id") is not None:
+            found[chat["id"]] = chat
+            gh_notice(f"DIAG آپدیت#{i} kind=[{kinds}] chat_id={chat.get('id')} "
+                      f"type={chat.get('type')} title={chat.get('title')} "
+                      f"username={chat.get('username')} text={txt}")
+        else:
+            gh_notice(f"DIAG آپدیت#{i} kind=[{kinds}] بدون chat text={txt}")
+    if not ups:
+        gh_error("DIAG وایب: هیچ آپدیتی دریافت نشد — ربات پیامی ندیده")
+
+    me_id = None
     try:
-        res = vibe("sendMessage", {
-            "chat_id": CFG["vibe_channel"],
-            "text": "🧪 پیام تست TGtoVB — اگر این پیام را در کانال می‌بینید، "
-                    "مسیر ارسال به وایب سالم است.",
-        })
-        vid = res.get("message_id") if isinstance(res, dict) else res
-        log.info("پیام تستی وایب ارسال شد (msg#%s)", vid)
-        gh_notice(f"DIAG وایب: پیام تستی ارسال شد (msg#{vid})")
+        me = vibe("getMe", {}, max_attempts=1)
+        me_id = me.get("id")
+        gh_notice(f"DIAG وایب getMe: id={me_id} username={me.get('username')}")
     except ApiError as e:
-        log.error("ارسال پیام تستی به وایب شکست خورد: %s", e.description)
-        gh_error(f"DIAG وایب: شکست در ارسال پیام تستی: {e.description}")
+        gh_error(f"DIAG وایب getMe FAIL: {e.description}")
+
+    if not found:
+        gh_error("DIAG هیچ چتی کشف نشد")
         sys.exit(1)
+
+    # ارسال پیام تستی به هر چت کشف‌شده (به‌جز خود ربات)
+    for cid, chat in found.items():
+        if cid == me_id:
+            continue
+        try:
+            info = vibe("getChat", {"chat_id": cid}, max_attempts=1)
+            gh_notice(f"DIAG getChat [{cid}]: type={info.get('type')} "
+                      f"title={info.get('title')} username={info.get('username')}")
+        except ApiError as e:
+            gh_notice(f"DIAG getChat [{cid}] FAIL: {e.description}")
+        try:
+            res = vibe("sendMessage", {
+                "chat_id": cid,
+                "text": "🧪 پیام تست TGtoVB — اگر اینجا می‌بینید، مسیر ارسال "
+                        "به وایب سالم است.",
+            }, max_attempts=1)
+            vid = res.get("message_id") if isinstance(res, dict) else res
+            gh_notice(f"DIAG sendMessage OK → chat_id={cid} msg#{vid}")
+            if str(chat.get("type", "")).startswith("channel"):
+                CFG["vibe_channel"] = str(cid)
+                gh_notice(f"DIAG کانال مقصد = {cid} تنظیم شد")
+        except ApiError as e:
+            gh_error(f"DIAG sendMessage FAIL → chat_id={cid}: {e.description}")
 
 
 def main():
