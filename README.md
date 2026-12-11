@@ -95,9 +95,12 @@ python forwarder.py
              TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
              VIBE_BOT_TOKEN: ${{ secrets.VIBE_BOT_TOKEN }}
              TG_CHANNEL: "@car_stars_7"
-             VIBE_CHANNEL: "@car_stars_7"
+             VIBE_CHANNEL: "-1000000000914"
              START_MODE: history
    ```
+
+نکته: شناسه کانال مقصد در وایب باید **عددی** باشد (مثل
+`-1000000000914`)؛ یوزرنیم در API وایب پشتیبانی نمی‌شود.
 
 نکته: با این روش، پیام‌ها تا ۵ دقیقه تأخیر دارند (ولی همه می‌رسند، چون
 تلگرام آپدیت‌ها را تا ۲۴ ساعت نگه می‌دارد). برای تأخیر کمتر، همان روش
