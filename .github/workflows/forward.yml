@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "2-57/5 * * * *"    # هر ۵ دقیقه
   workflow_dispatch:          # دکمه اجرای دستی از تب Actions
+    inputs:
+      mode:
+        description: "normal یا diag"
+        required: false
+        default: "normal"
 
 # جلوگیری از ارسال تکراری وقتی چند اجرا همزمان شوند
 concurrency:
@@ -24,7 +29,18 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Forward posts
+        if: github.event.inputs.mode != 'diag'
         run: python forwarder.py --once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          VIBE_BOT_TOKEN: ${{ secrets.VIBE_BOT_TOKEN }}
+          TG_CHANNEL: "@car_stars_7"
+          VIBE_CHANNEL: "@car_stars_7"
+          START_MODE: history
+
+      - name: Diagnose
+        if: github.event.inputs.mode == 'diag'
+        run: python forwarder.py --diag
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           VIBE_BOT_TOKEN: ${{ secrets.VIBE_BOT_TOKEN }}
