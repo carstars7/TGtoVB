@@ -864,6 +864,16 @@ def run_diag():
                       f"type={ch.get('type')} username={ch.get('username')}")
         except ApiError as e:
             gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
+    # عدد مسیر آواتار کانال در سایت وایب (شاید chat_id باشد)
+    for cand in (1219871737551391189, "1219871737551391189"):
+        try:
+            ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
+            gh_notice(f"DIAG وایب getChat OK [avatar-num {cand}]: id={ch.get('id')} "
+                      f"type={ch.get('type')} title={ch.get('title')} "
+                      f"username={ch.get('username')}")
+            break
+        except ApiError as e:
+            gh_error(f"DIAG وایب getChat FAIL [avatar-num {cand}]: {e.description}")
 
     # آیا وب‌هوکی تنظیم شده که getUpdates را خالی نگه دارد؟
     try:
@@ -880,7 +890,19 @@ def run_diag():
     # کاوش: همه نوع آپدیت (بدون allowed_updates) تا ببینیم ربات وایب چه می‌بیند
     try:
         ups = vibe("getUpdates", {"timeout": 0}, max_attempts=2)
-        gh_notice(f"DIAG وایب getUpdates (بدون فیلتر): {len(ups)} آپدیت")
+        gh_notice(f"DIAG وایب getUpdates POST: type={type(ups).__name__} "
+                  f"repr={repr(ups)[:400]}")
+        if not ups:
+            ups = vibe("getUpdates", {"timeout": 0, "offset": 0}, max_attempts=1)
+            gh_notice(f"DIAG وایب getUpdates POST [offset=0]: "
+                      f"type={type(ups).__name__} repr={repr(ups)[:400]}")
+        try:
+            r = requests.get(f"{CFG['vibe_base']}/bot{CFG['vibe_token']}/getUpdates",
+                             params={"timeout": 0}, timeout=(15, 30))
+            gh_notice(f"DIAG وایب getUpdates GET: http={r.status_code} "
+                      f"body={r.text[:500]}")
+        except requests.RequestException as e:
+            gh_error(f"DIAG وایب getUpdates GET FAIL: {e}")
         seen: dict = {}
         for i, u in enumerate(ups[:30]):
             kinds = ",".join(u.keys())
