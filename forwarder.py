@@ -845,6 +845,26 @@ def run_diag():
         except ApiError as e:
             gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
 
+    # آیا resolve کردن @username اصلاً در وایب کار می‌کند؟ (با آیدی‌های مطمئن)
+    try:
+        me = vibe("getMe", {}, max_attempts=1)
+        gh_notice(f"DIAG وایب getMe: id={me.get('id')} username={me.get('username')}")
+        try:
+            selfchat = vibe("getChat", {"chat_id": me.get("id")}, max_attempts=1)
+            gh_notice(f"DIAG وایب getChat [numeric self]: OK "
+                      f"id={selfchat.get('id')} type={selfchat.get('type')}")
+        except ApiError as e:
+            gh_error(f"DIAG وایب getChat [numeric self] FAIL: {e.description}")
+    except ApiError as e:
+        gh_error(f"DIAG وایب getMe FAIL: {e.description}")
+    for cand in ("@TGtoVB_bot", "@BotFather"):
+        try:
+            ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
+            gh_notice(f"DIAG وایب getChat OK [{cand}]: id={ch.get('id')} "
+                      f"type={ch.get('type')} username={ch.get('username')}")
+        except ApiError as e:
+            gh_error(f"DIAG وایب getChat FAIL [{cand}]: {e.description}")
+
     # کاوش: همه نوع آپدیت (بدون allowed_updates) تا ببینیم ربات وایب چه می‌بیند
     try:
         ups = vibe("getUpdates", {"timeout": 0}, max_attempts=2)
