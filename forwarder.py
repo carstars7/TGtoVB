@@ -857,7 +857,7 @@ def run_diag():
             gh_error(f"DIAG وایب getChat [numeric self] FAIL: {e.description}")
     except ApiError as e:
         gh_error(f"DIAG وایب getMe FAIL: {e.description}")
-    for cand in ("@TGtoVB_bot", "@BotFather"):
+    for cand in ("@TGtoVB_bot", "@BotFather", "TGtoVB_bot", "BotFather"):
         try:
             ch = vibe("getChat", {"chat_id": cand}, max_attempts=1)
             gh_notice(f"DIAG وایب getChat OK [{cand}]: id={ch.get('id')} "
