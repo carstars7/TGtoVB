@@ -82,6 +82,18 @@ PARSE_HINTS = (
 CFG: dict = {}  # پس از configure() پر می‌شود
 
 
+def gh_notice(msg: str) -> None:
+    """ثبت پیام در annotation های گیت‌هاب اکشن (فقط در CI) تا قابل خواندن باشند."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::notice::{msg}", flush=True)
+
+
+def gh_error(msg: str) -> None:
+    """ثبت خطا در annotation های گیت‌هاب اکشن (فقط در CI)."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error::{msg}", flush=True)
+
+
 class ApiError(Exception):
     def __init__(self, where: str, code, description: str):
         super().__init__(f"{where}: {code} {description}")
@@ -672,6 +684,7 @@ def startup_checks(skip=False):
                       me_tg.get("username"))
             sys.exit(1)
         log.info("✅ ربات تلگرام ادمین کانال مبدأ است")
+        gh_notice(f"تلگرام: کانال id={ch.get('id')} (@{ch.get('username')}) ربات ادمین ✓")
     except ApiError as e:
         log.error("❌ دسترسی به کانال مبدأ ممکن نشد: %s", e.description)
         log.error("   آیدی TG_CHANNEL و ادمین بودن ربات را بررسی کنید.")
@@ -682,18 +695,23 @@ def startup_checks(skip=False):
         vch = vibe("getChat", {"chat_id": CFG["vibe_channel"]}, max_attempts=2)
         log.info("کانال مقصد: %s (id=%s)",
                  vch.get("title") or vch.get("username"), vch.get("id"))
+        gh_notice(f"وایب getChat: id={vch.get('id')} title={vch.get('title')} "
+                  f"username={vch.get('username')}")
     except ApiError as e:
         log.warning("⚠️ کانال مقصد وایب قابل استعلام نیست: %s — اگر آیدی "
                     "اشتباه باشد پیام‌ها ارسال نمی‌شوند", e.description)
+        gh_error(f"وایب getChat ناموفق: {e.description}")
     try:
         vm = vibe("getChatMember",
                   {"chat_id": CFG["vibe_channel"], "user_id": me_v["id"]},
                   max_attempts=1)
         if vm.get("status") in ("administrator", "creator"):
             log.info("✅ ربات وایب ادمین کانال مقصد است")
+            gh_notice(f"وایب ادمین: {vm.get('status')} ✓")
         else:
             log.warning("⚠️ ربات وایب ادمین کانال مقصد نیست (وضعیت: %s)",
                         vm.get("status"))
+            gh_error(f"وایب ادمین نیست: {vm.get('status')}")
     except ApiError as e:
         log.warning("⚠️ وضعیت ادمین ربات وایب بررسی نشد: %s", e.description)
     return me_tg
@@ -718,6 +736,7 @@ def process_update(upd, state):
                         state["map"][str(p.get("message_id"))] = vid
                         log.info("✅ پست #%s → پیام وایب #%s",
                                  p.get("message_id"), vid)
+                        gh_notice(f"ارسال شد: TG#{p.get('message_id')} → وایب#{vid}")
                 else:
                     handle_edit(p, state)
             else:
@@ -728,12 +747,19 @@ def process_update(upd, state):
         if e.is_fatal_config:
             log.error("❌ خطای کشنده: %s", e.description)
             log.error("   توکن، آیدی کانال و حق ادمین ربات‌ها را بررسی کنید.")
+            gh_error(f"خطای کشنده: {e.description}")
             save_state(state)
             sys.exit(1)
         log.error("❌ شکست در پردازش پست: %s", e.description)
+        gh_error(f"ارسال پست ناموفق: {e.description}")
+        if uid is not None:
+            state["offset"] = uid + 1
+            save_state(state)
+        return False
     if uid is not None:
         state["offset"] = uid + 1
         save_state(state)
+    return True
 
 
 def prepare_offset(state):
@@ -758,12 +784,20 @@ def run(once=False):
 
     if once:
         batch = get_updates(state.get("offset"), timeout=0)
+        gh_notice(f"پست‌های در انتظار: {len(batch)}")
+        ok_n = fail_n = 0
         for upd in batch:
-            process_update(upd, state)
-        if batch:
-            # تأیید نهایی تا در اجرای بعدی دوباره ارسال نشوند
-            get_updates(state.get("offset"), timeout=0, max_attempts=2)
-        log.info("--once تمام شد (%d آپدیت)", len(batch))
+            if process_update(upd, state):
+                ok_n += 1
+                # تأیید سمت سرور بلافاصله بعد از هر پست موفق تا چیزی گم نشود
+                if state.get("offset") is not None:
+                    get_updates(state["offset"], timeout=0, max_attempts=2)
+            else:
+                fail_n += 1
+                break
+        gh_notice(f"نتیجه: دریافت {len(batch)}، ارسال {ok_n}، ناموفق {fail_n}")
+        log.info("--once تمام شد (%d آپدیت: %d موفق، %d ناموفق)",
+                 len(batch), ok_n, fail_n)
         return
 
     log.info("شروع شنود long-poll (هر %s ثانیه) — با Ctrl+C متوقف کنید",
@@ -785,6 +819,31 @@ def run(once=False):
             process_update(upd, state)
 
 
+def run_diag():
+    """تشخیص: گزارش پست‌های در انتظار + ارسال پیام تستی به وایب (بدون تأیید آپدیت‌ها)."""
+    batch = get_updates(None, timeout=0)
+    gh_notice(f"DIAG تلگرام: پست‌های در انتظار = {len(batch)}")
+    for upd in batch[:20]:
+        p = upd.get("channel_post") or upd.get("edited_channel_post") or {}
+        chat = p.get("chat") or {}
+        line = f"در انتظار: @{chat.get('username')} msg#{p.get('message_id')}"
+        log.info(line)
+        gh_notice(line)
+    try:
+        res = vibe("sendMessage", {
+            "chat_id": CFG["vibe_channel"],
+            "text": "🧪 پیام تست TGtoVB — اگر این پیام را در کانال می‌بینید، "
+                    "مسیر ارسال به وایب سالم است.",
+        })
+        vid = res.get("message_id") if isinstance(res, dict) else res
+        log.info("پیام تستی وایب ارسال شد (msg#%s)", vid)
+        gh_notice(f"DIAG وایب: پیام تستی ارسال شد (msg#{vid})")
+    except ApiError as e:
+        log.error("ارسال پیام تستی به وایب شکست خورد: %s", e.description)
+        gh_error(f"DIAG وایب: شکست در ارسال پیام تستی: {e.description}")
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="فوروارد پست‌های کانال تلگرام به کانال وایب (رایگان)")
@@ -794,6 +853,8 @@ def main():
                         help="فقط بررسی توکن‌ها و دسترسی‌ها؛ بدون فوروارد")
     parser.add_argument("--skip-checks", action="store_true",
                         help="پرش از بررسی ادمین در شروع اجرا")
+    parser.add_argument("--diag", action="store_true",
+                        help="تشخیص: گزارش پست‌های در انتظار + پیام تستی به وایب")
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
@@ -801,6 +862,10 @@ def main():
     startup_checks(skip=args.skip_checks)
     if args.check:
         log.info("✅ همه بررسی‌ها انجام شد — مشکلی نیست")
+        return
+    if args.diag:
+        run_diag()
+        run(once=True)
         return
     try:
         run(once=args.once)
