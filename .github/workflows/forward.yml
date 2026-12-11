@@ -5,6 +5,11 @@ on:
     - cron: "2-57/5 * * * *"    # هر ۵ دقیقه
   workflow_dispatch:          # دکمه اجرای دستی از تب Actions
 
+# جلوگیری از ارسال تکراری وقتی چند اجرا همزمان شوند
+concurrency:
+  group: tgtovb-forward
+  cancel-in-progress: false
+
 jobs:
   forward:
     runs-on: ubuntu-latest
